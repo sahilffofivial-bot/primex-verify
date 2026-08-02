@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Device Verification</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body {
+    margin: 0;
+    font-family: -apple-system, system-ui, sans-serif;
+    background: var(--tg-theme-bg-color, #0f0f12);
+    color: var(--tg-theme-text-color, #ffffff);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    text-align: center;
+    padding: 24px;
+    box-sizing: border-box;
+  }
+  h1 { font-size: 20px; margin-bottom: 8px; }
+  p { opacity: 0.7; font-size: 14px; margin-bottom: 24px; max-width: 320px; }
+  .icon { font-size: 40px; margin-bottom: 16px; }
+
+  .progress-wrap { width: 100%; max-width: 280px; }
+  .progress-track {
+    width: 100%;
+    height: 10px;
+    border-radius: 5px;
+    background: rgba(255,255,255,0.15);
+    overflow: hidden;
+    margin-bottom: 12px;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 5px;
+    background: var(--tg-theme-button-color, #3390ec);
+    transition: width 0.25s ease;
+  }
+  .percent { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+  .status { font-size: 13px; opacity: 0.7; margin-bottom: 20px; }
+
+  .back-btn {
+    display: none;
+    background: var(--tg-theme-button-color, #3390ec);
+    color: var(--tg-theme-button-text-color, #ffffff);
+    border: none;
+    border-radius: 12px;
+    padding: 14px 32px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .back-btn:active { opacity: 0.8; }
+</style>
+</head>
+<body>
+  <div class="icon" id="icon">🔒</div>
+  <h1 id="title">Verifying Device</h1>
+  <p id="subtitle">Please wait a moment while we verify this device.</p>
+
+  <div class="progress-wrap">
+    <div class="percent" id="percent">0%</div>
+    <div class="progress-track">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+    <div class="status" id="status">Starting…</div>
+  </div>
+
+  <button class="back-btn" id="backBtn">◀ Back To Bot</button>
+
+<script>
+const tg = window.Telegram?.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function getCanvasFingerprint() {
+  try {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    ctx.textBaseline = "top";
+    ctx.font = "14px 'Arial'";
+    ctx.fillStyle = "#f60";
+    ctx.fillRect(125, 1, 62, 20);
+    ctx.fillStyle = "#069";
+    ctx.fillText("device-check-🔒", 2, 15);
+    ctx.fillStyle = "rgba(102, 204, 0, 0.7)";
+    ctx.fillText("device-check-🔒", 4, 17);
+    return canvas.toDataURL();
+  } catch (e) { return "no-canvas"; }
+}
+
+function getWebglFingerprint() {
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+    if (!gl) return "no-webgl";
+    const dbgInfo = gl.getExtension("WEBGL_debug_renderer_info");
+    const vendor = dbgInfo ? gl.getParameter(dbgInfo.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+    const renderer = dbgInfo ? gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    return `${vendor}::${renderer}`;
+  } catch (e) { return "no-webgl"; }
+}
+
+async function buildFingerprint() {
+  const signals = {
+    ua: navigator.userAgent || "",
+    lang: navigator.language || "",
+    platform: navigator.platform || "",
+    hardwareConcurrency: navigator.hardwareConcurrency || 0,
+    deviceMemory: navigator.deviceMemory || 0,
+    screen: `${screen.width}x${screen.height}x${screen.colorDepth}`,
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+    tzOffset: new Date().getTimezoneOffset(),
+    touch: "ontouchstart" in window,
+    canvas: getCanvasFingerprint(),
+    webgl: getWebglFingerprint(),
+  };
+  const raw = JSON.stringify(signals);
+  return await sha256Hex(raw);
+}
+
+function setProgress(pct, label) {
+  document.getElementById("progressFill").style.width = pct + "%";
+  document.getElementById("percent").textContent = pct + "%";
+  document.getElementById("status").textContent = label;
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function runVerification() {
+  setProgress(10, "Collecting device signals…");
+  await sleep(300);
+  setProgress(40, "Generating fingerprint…");
+  const fingerprint = await buildFingerprint();
+  setProgress(70, "Hashing…");
+  await sleep(300);
+  setProgress(90, "Sending to bot…");
+
+  const payload = JSON.stringify({ type: "device_verify", fingerprint: fingerprint });
+
+  if (tg && tg.sendData) {
+    await sleep(250);
+    tg.sendData(payload);
+    setProgress(100, "Verification Complete ✅");
+  } else {
+    setProgress(100, "This page must be opened from inside Telegram.");
+  }
+
+  document.getElementById("icon").textContent = "✅";
+  document.getElementById("title").textContent = "Device Verified";
+  document.getElementById("subtitle").textContent = "You can now go back to the bot.";
+  document.getElementById("backBtn").style.display = "inline-block";
+}
+
+document.getElementById("backBtn").addEventListener("click", () => {
+  if (tg && tg.close) { try { tg.close(); } catch (e) {} }
+});
+
+// Auto-starts immediately on page load — no button tap needed.
+runVerification();
+</script>
+</body>
+</html>
